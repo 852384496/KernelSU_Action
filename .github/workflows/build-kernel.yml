@@ -359,6 +359,15 @@ jobs:
           echo "== fs/internal.h diff =="
           git diff -- fs/internal.h | head -40
 
+      # ---- raphael patch: 4.14 的 path_umount backport 插在 may_mount() 定义之前 ----
+      - name: Fixup fs/namespace.c (may_mount fwd decl)
+        run: |
+          set -e
+          cd "$KERNEL_DIR"
+          python3 "$GITHUB_WORKSPACE/scripts/fix_ns.py" fs/namespace.c
+          echo "== may_mount 行号 =="
+          grep -n "may_mount" fs/namespace.c | head -8
+
       - name: Cache ccache
         if: env.ENABLE_CCACHE == 'true' && env.DRY_RUN != 'true'
         uses: actions/cache@v4
