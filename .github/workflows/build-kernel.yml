@@ -201,6 +201,38 @@ jobs:
       - name: Set up toolchain
         run: bash scripts/toolchain.sh
 
+      # ---- raphael patch: 工具链探针 ------------------------------------
+      # prepare-compiler-check 用 cc-option 试编 -fstack-protector-strong，
+      # 而 try-run 会把 stderr 吞掉，失败时只留下误导性的 "not supported"。
+      # 这里显式跑同样的编译，把返回码和真实报错打进日志。
+      - name: Toolchain probe (diag)
+        run: |
+          set +e
+          echo "== which =="
+          which clang; echo "rc=$?"
+          which ccache; echo "rc=$?"
+          echo "== versions =="
+          clang --version 2>&1 | head -3
+          ccache --version 2>&1 | head -2
+          echo "== CROSS_COMPILE =="
+          echo "${CROSS_COMPILE:-<unset>}"
+          echo "== host gcc =="
+          gcc --version 2>&1 | head -1
+          echo "== probe: plain clang =="
+          printf 'int main(void){return 0;}\n' > /tmp/t.c
+          clang -fstack-protector-strong -c -x c /tmp/t.c -o /tmp/t1.o
+          echo "plain_rc=$?"
+          echo "== probe: ccache clang =="
+          ccache clang -fstack-protector-strong -c -x c /tmp/t.c -o /tmp/t2.o
+          echo "ccache_rc=$?"
+          echo "== probe: exact kernel cc-option form =="
+          clang -fstack-protector-strong -c -x c /dev/null -o /tmp/t3.o
+          echo "devnull_rc=$?"
+          echo "== probe: as-instr .inst =="
+          printf '.inst 0x00e0e000\n' > /tmp/a.s
+          clang -c -x assembler-with-cpp /tmp/a.s -o /tmp/a.o
+          echo "as_rc=$?"
+
       - name: Fetch kernel source
         run: bash scripts/source.sh
 
