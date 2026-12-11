@@ -204,9 +204,51 @@ jobs:
       - name: Fetch kernel source
         run: bash scripts/source.sh
 
+      # ---- raphael patch: 绕开 SukiSU setup.sh 的全量 clone --------------
+      # setup.sh 里是 `test -d KernelSU || git clone <repo> KernelSU`（不带 --depth）。
+      # 该仓库 69MB、含多分支历史与各 KMI 预编译 KPM .ko，从 runner 拉取会长时间
+      # 卡在 git-remote-https。这里先做单分支浅克隆，setup.sh 检测到目录已存在
+      # 就直接跳过 clone，后面的 stash/pull/checkout 在浅克隆上均能正常工作。
+      - name: Pre-clone KernelSU (shallow)
+        if: env.KSU_VARIANT == 'sukisu-nova' || env.KSU_VARIANT == 'sukisu-ultra'
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_HTTP_LOW_SPEED_LIMIT: '2000'
+          GIT_HTTP_LOW_SPEED_TIME: '30'
+        run: |
+          set -euo pipefail
+          D="${KERNEL_DIR}/KernelSU"
+          REF="${KSU_REF:-builtin}"
+          echo "pre-cloning SukiSU-Nova @ ${REF} -> ${D}"
+          if [ -d "$D/.git" ]; then
+            echo "already present:"; git -C "$D" log --oneline -1; exit 0
+          fi
+          for i in 1 2 3; do
+            rm -rf "$D"
+            if timeout 300 git clone --depth=1 --single-branch --no-tags \
+                 --branch "$REF" https://github.com/SukiSU-Nova/SukiSU-Nova "$D"; then
+              echo "clone ok on attempt $i"; break
+            fi
+            echo "attempt $i failed (rc=$?); retrying"
+            sleep 5
+          done
+          test -d "$D/.git" || { echo "ERR: shallow clone failed"; exit 1; }
+          git -C "$D" log --oneline -1
+          du -sh "$D"
+
       - name: Install KernelSU
         if: env.KSU_VARIANT != 'none'
-        run: bash scripts/kernelsu.sh
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_ASKPASS: '/bin/true'
+          GIT_HTTP_LOW_SPEED_LIMIT: '2000'
+          GIT_HTTP_LOW_SPEED_TIME: '30'
+        run: |
+          set +e
+          timeout --signal=TERM --kill-after=30 900 bash scripts/kernelsu.sh
+          rc=$?
+          echo "kernelsu.sh exit=$rc"
+          exit $rc
 
       - name: Apply kernel patches
         run: bash scripts/patches.sh all
