@@ -345,6 +345,20 @@ jobs:
       - name: Apply kernel patches
         run: bash scripts/patches.sh all
 
+      # ---- raphael patch: 打印内核树 diff，定位 path_umount 重复注入 -----
+      - name: Dump kernel diff (diag)
+        run: |
+          set +e
+          cd "$KERNEL_DIR"
+          echo "== stat =="
+          git diff --stat | tail -25
+          echo "== path_umount 出现位置 =="
+          grep -n "can_umount\|path_umount\|mntput_noexpire\|may_mount" fs/namespace.c | head -30
+          echo "== fs/namespace.c diff =="
+          git diff -- fs/namespace.c | head -220
+          echo "== fs/internal.h diff =="
+          git diff -- fs/internal.h | head -40
+
       - name: Cache ccache
         if: env.ENABLE_CCACHE == 'true' && env.DRY_RUN != 'true'
         uses: actions/cache@v4
