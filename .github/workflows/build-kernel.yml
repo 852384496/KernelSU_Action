@@ -219,10 +219,25 @@ jobs:
             echo "ERR: clang not found under CLANG_PATH"; exit 1
           fi
           echo "${CLANG_PATH}" >> "$GITHUB_PATH"
-          export PATH="${CLANG_PATH}:$PATH"
+
+          # 该内核树的 Makefile 硬编码 CLANG_FLAGS += -no-integrated-as，
+          # 编 C 也要先过外部汇编器；clang 按 target 前缀找 <triple>-as。
+          GCCBIN="$(dirname "${GCC_64#CROSS_COMPILE=}")"
+          echo "GCCBIN=$GCCBIN"
+          echo "$GCCBIN" >> "$GITHUB_PATH"
+
+          # 兜底：把 gnu 前缀别名到实际存在的 android 汇编器
+          mkdir -p "$HOME/bin"
+          ln -sf "$GCCBIN/aarch64-linux-android-as" "$HOME/bin/aarch64-linux-gnu-as"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+          export PATH="$GCCBIN:$HOME/bin:${CLANG_PATH}:$PATH"
           which clang; clang --version | head -2
           which ld.lld || true
           which llvm-ar || true
+          which aarch64-linux-android-as || true
+          which aarch64-linux-gnu-as || true
+          aarch64-linux-android-as --version | head -1
 
       - name: Toolchain probe (diag)
         run: |
