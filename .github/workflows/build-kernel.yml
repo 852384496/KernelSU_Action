@@ -220,52 +220,31 @@ jobs:
           fi
           echo "${CLANG_PATH}" >> "$GITHUB_PATH"
 
-          # 该内核树的 Makefile 硬编码 CLANG_FLAGS += -no-integrated-as，
-          # 编 C 也要先过外部汇编器；clang 按 target 前缀找 <triple>-as。
+          # 该树 Makefile: CLANG_FLAGS += -no-integrated-as
+          # 且 CLANG_FLAGS += --prefix=$(dir which $(CROSS_COMPILE)elfedit)
+          # clang 会在 <prefix>as 处找汇编器；AOSP gcc 目录里没有裸 as，
+          # 只有 aarch64-linux-android-as，补一个软链即可命中。
           GCCBIN="$(dirname "${GCC_64#CROSS_COMPILE=}")"
           echo "GCCBIN=$GCCBIN"
-          echo "$GCCBIN" >> "$GITHUB_PATH"
-
-          # 兜底：把 gnu 前缀别名到实际存在的 android 汇编器
+          ln -sf "$GCCBIN/aarch64-linux-android-as" "$GCCBIN/as"
+          ln -sf "$GCCBIN/aarch64-linux-android-as" "$GCCBIN/aarch64-linux-gnu-as"
+          # 注意：不要把 $GCCBIN 写进 GITHUB_PATH，否则 host gcc 编译
+          # 内核 host 工具时会拿到 ARM 的 as 而失败。
           mkdir -p "$HOME/bin"
           ln -sf "$GCCBIN/aarch64-linux-android-as" "$HOME/bin/aarch64-linux-gnu-as"
           echo "$HOME/bin" >> "$GITHUB_PATH"
 
-          export PATH="$GCCBIN:$HOME/bin:${CLANG_PATH}:$PATH"
+          # 真正的 gnu 交叉汇编器兜底
+          sudo apt-get install -y -q binutils-aarch64-linux-gnu || true
+
+          export PATH="$HOME/bin:${CLANG_PATH}:$PATH"
           which clang; clang --version | head -2
           which ld.lld || true
-          which llvm-ar || true
-          which aarch64-linux-android-as || true
           which aarch64-linux-gnu-as || true
-          aarch64-linux-android-as --version | head -1
-
-      - name: Toolchain probe (diag)
-        run: |
-          set +e
-          echo "== which =="
-          which clang; echo "rc=$?"
-          which ccache; echo "rc=$?"
-          echo "== versions =="
-          clang --version 2>&1 | head -3
-          ccache --version 2>&1 | head -2
-          echo "== CROSS_COMPILE =="
-          echo "${CROSS_COMPILE:-<unset>}"
-          echo "== host gcc =="
-          gcc --version 2>&1 | head -1
-          echo "== probe: plain clang =="
-          printf 'int main(void){return 0;}\n' > /tmp/t.c
-          clang -fstack-protector-strong -c -x c /tmp/t.c -o /tmp/t1.o
-          echo "plain_rc=$?"
-          echo "== probe: ccache clang =="
-          ccache clang -fstack-protector-strong -c -x c /tmp/t.c -o /tmp/t2.o
-          echo "ccache_rc=$?"
-          echo "== probe: exact kernel cc-option form =="
-          clang -fstack-protector-strong -c -x c /dev/null -o /tmp/t3.o
-          echo "devnull_rc=$?"
-          echo "== probe: as-instr .inst =="
-          printf '.inst 0x00e0e000\n' > /tmp/a.s
-          clang -c -x assembler-with-cpp /tmp/a.s -o /tmp/a.o
-          echo "as_rc=$?"
+          aarch64-linux-gnu-as --version | head -1 || true
+          echo "-- 关键验证: --target=gnu + -no-integrated-as --"
+          clang --target=aarch64-linux-gnu --prefix="$GCCBIN/" -no-integrated-as \
+                -c -x c /dev/null -o /tmp/check.o && echo "asm_ok" || echo "asm_FAIL"
 
       # ---- raphael patch: 探针 2，隔离 --target 与 -no-integrated-as ----------
       # 该树 Makefile 硬编码 CLANG_FLAGS += -no-integrated-as，并用
