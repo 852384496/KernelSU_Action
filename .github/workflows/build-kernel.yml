@@ -205,6 +205,25 @@ jobs:
       # prepare-compiler-check 用 cc-option 试编 -fstack-protector-strong，
       # 而 try-run 会把 stderr 吞掉，失败时只留下误导性的 "not supported"。
       # 这里显式跑同样的编译，把返回码和真实报错打进日志。
+      # ---- raphael patch: 把工具链目录持久化到 PATH ----------------------
+      # Set up toolchain 只在它自己的 step 里 export PATH，之后的每个 run: 都是
+      # 全新 shell，于是 build.sh 的 `make CC=clang` 直接 127 找不到编译器，
+      # cc-option 试编全失败，最终表现为 prepare-compiler-check 里的
+      # "Cannot use CONFIG_CC_STACKPROTECTOR_STRONG: ... not supported"。
+      # 这里写入 $GITHUB_PATH，对后续所有步骤生效（clang 与 ld.lld 同目录）。
+      - name: Export toolchain to PATH
+        run: |
+          set -euo pipefail
+          echo "CLANG_PATH=${CLANG_PATH:-<unset>}"
+          if [ -z "${CLANG_PATH:-}" ] || [ ! -x "${CLANG_PATH}/clang" ]; then
+            echo "ERR: clang not found under CLANG_PATH"; exit 1
+          fi
+          echo "${CLANG_PATH}" >> "$GITHUB_PATH"
+          export PATH="${CLANG_PATH}:$PATH"
+          which clang; clang --version | head -2
+          which ld.lld || true
+          which llvm-ar || true
+
       - name: Toolchain probe (diag)
         run: |
           set +e
