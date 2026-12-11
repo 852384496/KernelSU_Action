@@ -222,29 +222,42 @@ jobs:
 
           # 该树 Makefile: CLANG_FLAGS += -no-integrated-as
           # 且 CLANG_FLAGS += --prefix=$(dir which $(CROSS_COMPILE)elfedit)
-          # clang 会在 <prefix>as 处找汇编器；AOSP gcc 目录里没有裸 as，
-          # 只有 aarch64-linux-android-as，补一个软链即可命中。
+          # clang 只会在 <prefix>as 处找汇编器。AOSP gcc 自带的 as 是 GNU as 2.27
+          # 时代产物，不认 clang 14 的 .file N 指令（报 file number less than one），
+          # 所以必须链到现代 binutils 的 aarch64-linux-gnu-as。
           GCCBIN="$(dirname "${GCC_64#CROSS_COMPILE=}")"
           echo "GCCBIN=$GCCBIN"
-          ln -sf "$GCCBIN/aarch64-linux-android-as" "$GCCBIN/as"
-          ln -sf "$GCCBIN/aarch64-linux-android-as" "$GCCBIN/aarch64-linux-gnu-as"
-          # 注意：不要把 $GCCBIN 写进 GITHUB_PATH，否则 host gcc 编译
-          # 内核 host 工具时会拿到 ARM 的 as 而失败。
-          mkdir -p "$HOME/bin"
-          ln -sf "$GCCBIN/aarch64-linux-android-as" "$HOME/bin/aarch64-linux-gnu-as"
-          echo "$HOME/bin" >> "$GITHUB_PATH"
 
-          # 真正的 gnu 交叉汇编器兜底
           sudo apt-get install -y -q binutils-aarch64-linux-gnu || true
+          MODERN_AS=/usr/bin/aarch64-linux-gnu-as
+          if [ -x "$MODERN_AS" ]; then
+            AS_TARGET="$MODERN_AS"
+          else
+            echo "WARN: 现代 as 不可用，回退 AOSP as（可能仍报 .file 语法错）"
+            AS_TARGET="$GCCBIN/aarch64-linux-android-as"
+          fi
+          echo "AS_TARGET=$AS_TARGET"
+          "$AS_TARGET" --version | head -1
+
+          ln -sf "$AS_TARGET" "$GCCBIN/as"
+          ln -sf "$AS_TARGET" "$GCCBIN/aarch64-linux-gnu-as"
+          mkdir -p "$HOME/bin"
+          ln -sf "$AS_TARGET" "$HOME/bin/aarch64-linux-gnu-as"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          # 注意：不要把 $GCCBIN 放进 PATH，避免 host gcc 的 as 被顶替
 
           export PATH="$HOME/bin:${CLANG_PATH}:$PATH"
           which clang; clang --version | head -2
           which ld.lld || true
-          which aarch64-linux-gnu-as || true
-          aarch64-linux-gnu-as --version | head -1 || true
-          echo "-- 关键验证: --target=gnu + -no-integrated-as --"
+
+          echo "-- 验证: clang 真编一段 C（含 .file/.loc 场景） --"
+          printf 'int f(int x){return x+1;}\nint g(void){return f(41);}\n' > /tmp/v.c
           clang --target=aarch64-linux-gnu --prefix="$GCCBIN/" -no-integrated-as \
-                -c -x c /dev/null -o /tmp/check.o && echo "asm_ok" || echo "asm_FAIL"
+                -g -O2 -c /tmp/v.c -o /tmp/v.o && echo "asm_ok" || echo "asm_FAIL"
+          echo "-- 验证: .inst 序列 --"
+          printf '1:\n.inst 0\n.rept . - 1b\nnop\n.endr\n' > /tmp/i.s
+          clang --target=aarch64-linux-gnu --prefix="$GCCBIN/" -no-integrated-as \
+                -c -x assembler-with-cpp /tmp/i.s -o /tmp/i.o && echo "inst_ok" || echo "inst_FAIL"
 
       # ---- raphael patch: 探针 2，隔离 --target 与 -no-integrated-as ----------
       # 该树 Makefile 硬编码 CLANG_FLAGS += -no-integrated-as，并用
