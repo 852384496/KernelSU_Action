@@ -252,6 +252,40 @@ jobs:
           clang -c -x assembler-with-cpp /tmp/a.s -o /tmp/a.o
           echo "as_rc=$?"
 
+      # ---- raphael patch: 探针 2，隔离 --target 与 -no-integrated-as ----------
+      # 该树 Makefile 硬编码 CLANG_FLAGS += -no-integrated-as，并用
+      # --target=$(CLANG_TRIPLE 去掉尾部横线) + --prefix=$(dir which CROSS_COMPILE+elfedit)。
+      # 外部 as 不可用时，clang 编 C 也会失败，表现为 cc-option 对
+      # -fstack-protector-strong 返回空 -> prepare-compiler-check 报 not supported。
+      - name: Toolchain probe 2 (target/as)
+        run: |
+          set +e
+          CROSS="${GCC_64#CROSS_COMPILE=}"
+          GCCBIN="$(dirname "$CROSS")"
+          echo "CROSS=$CROSS"
+          echo "GCCBIN=$GCCBIN"
+          echo "== gcc dir 里的 as/elfedit/ld =="
+          ls "$GCCBIN" 2>/dev/null | grep -E '(^|-)as$|elfedit|(^|-)ld$|objcopy' | head -20
+          echo "== elfedit 是否存在（决定 --prefix 是否为空） =="
+          ls -l "${CROSS}elfedit" 2>&1 | head -2
+          echo "== PATH 里的 as =="
+          which as; as --version 2>&1 | head -1
+          echo "== C1: 裸 clang（集成 as） =="
+          clang -c -x c /dev/null -o /tmp/c1.o; echo "rc=$?"
+          echo "== C2: --target=gnu（仍集成 as） =="
+          clang --target=aarch64-linux-gnu -c -x c /dev/null -o /tmp/c2.o; echo "rc=$?"
+          echo "== C3: --target=gnu + -no-integrated-as =="
+          clang --target=aarch64-linux-gnu -no-integrated-as -c -x c /dev/null -o /tmp/c3.o; echo "rc=$?"
+          echo "== C4: --target=gnu + -no-integrated-as + --prefix =="
+          clang --target=aarch64-linux-gnu --prefix="$GCCBIN/" -no-integrated-as -c -x c /dev/null -o /tmp/c4.o; echo "rc=$?"
+          echo "== C5: --target=android + -no-integrated-as =="
+          clang --target=aarch64-linux-android -no-integrated-as -c -x c /dev/null -o /tmp/c5.o; echo "rc=$?"
+          echo "== A1: .inst 序列，集成 as =="
+          printf '1:\n.inst 0\n.rept . - 1b\nnop\n.endr\n' > /tmp/i.s
+          clang --target=aarch64-linux-gnu -c -x assembler-with-cpp /tmp/i.s -o /tmp/i1.o; echo "rc=$?"
+          echo "== A2: .inst 序列，-no-integrated-as + --prefix =="
+          clang --target=aarch64-linux-gnu --prefix="$GCCBIN/" -no-integrated-as -c -x assembler-with-cpp /tmp/i.s -o /tmp/i2.o; echo "rc=$?"
+
       - name: Fetch kernel source
         run: bash scripts/source.sh
 
